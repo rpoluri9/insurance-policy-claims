@@ -105,6 +105,7 @@ Base URL: `http://localhost:8080` (all endpoints require HTTP Basic auth).
 | GET | `/api/claims/policy/{policyId}` | Claims for a policy |
 | PUT | `/api/claims/{id}/status` | Move a claim to a new status |
 | POST | `/api/claims/{id}/settle` | Settle an APPROVED claim |
+| GET | `/api/events` | Domain-event history from MongoDB (needs `events.mongodb.enabled=true`; filter with `entityType`+`entityId` or `type`) |
 
 Errors use one clean body: `{timestamp, status, error, message, path}`.
 A Postman collection covering every endpoint is in
@@ -133,6 +134,7 @@ status change, and claim settlement publishes a `DomainEvent` through the
 | Setup | What actually runs |
 | --- | --- |
 | Default (`messaging.enabled=false`) | `LocalEventPublisher`: events are logged and kept in memory. No broker, no cloud, no credentials. |
+| MongoDB (`events.mongodb.enabled=true`) | `MongoEventPublisher`: every event is stored as a document in MongoDB (`domain_events` collection) via Spring Data MongoDB, giving a durable, queryable event history at `GET /api/events`. MySQL stays the transactional database; MongoDB holds the append-only event history. Connection via `MONGODB_URI` (default `mongodb://localhost:27017/insurancedb`). |
 | External (`messaging.enabled=true` + `messaging.endpoint=<url>`) | `HttpEventPublisher`: events are POSTed as JSON to the configured endpoint (a webhook or messaging bridge). Delivery failures are logged, never fatal to the business operation. |
 
 Nothing in this project talks to a real cloud messaging service unless you
@@ -218,25 +220,34 @@ curl -u demo:demo123 -X POST localhost:8080/api/claims/1/settle
 mvn test
 ```
 
-The test suite runs on H2 (in-memory) via
+The test suite (30 tests) runs on H2 (in-memory) via
 `src/test/resources/application.properties`, so no MySQL server is needed
 to run the tests. Runtime (docker-compose or `spring-boot:run`) uses MySQL.
+Four of the tests cover the MongoDB event store against a real local
+mongod on port 27018; they skip automatically when no mongod is running
+there.
+
+A `Jenkinsfile` at the repo root defines the same build as a Jenkins
+pipeline (checkout, compile, test, package, conditional Docker build).
+Its stage commands are verified locally; it has not been run on a Jenkins
+controller.
 
 ## Project layout
 
 ```
 src/main/java/com/insurance/claims/
-  controller/   REST controllers (customers, policies, claims)
+  controller/   REST controllers (customers, policies, claims, events)
   service/      CustomerService, PolicyService, ClaimService, PremiumCalculator
   model/        JPA entities, enums, request DTOs
   repository/   Spring Data JPA repositories
-  events/       DomainEvent, EventPublisher interface, local + HTTP publishers
+  events/       DomainEvent, EventPublisher interface, local + HTTP + MongoDB publishers
   exception/    Custom exceptions + centralized @RestControllerAdvice handler
   security/     HTTP Basic auth configuration (demo user) + CORS for the frontend
 frontend/       React + Vite UI (customers, policies, claims pages)
 docs/           Architecture, policy/claim lifecycle, event flow diagrams
 postman/        Postman collection for all endpoints
 .github/        CI workflow (Maven tests)
+Jenkinsfile     Jenkins pipeline (compile, test, package, conditional Docker build)
 ```
 
 ## Diagrams
